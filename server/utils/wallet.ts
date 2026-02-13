@@ -131,9 +131,10 @@ export async function deductFunds(data: TransactionData) {
     }
 
     const availableBalance = wallet.balance - wallet.frozenBalance;
-    if (availableBalance < Math.abs(data.amount)) {
+    const absAmount = data.amount < 0n ? -data.amount : data.amount;
+    if (availableBalance < absAmount) {
       throw new Error(
-        `Insufficient ${data.currencyType} balance. Available: ${availableBalance}, Required: ${Math.abs(data.amount)}`
+        `Insufficient ${data.currencyType} balance. Available: ${availableBalance}, Required: ${absAmount}`
       );
     }
 

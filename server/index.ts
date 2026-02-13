@@ -20,6 +20,17 @@ export function createServer() {
     res.json({ status: "ok" });
   });
 
+  // Init routes (for database setup)
+  app.post("/api/init/setup", (req, res) => {
+    const { handleInitSetup } = require("./routes/init");
+    handleInitSetup(req, res);
+  });
+
+  app.get("/api/init/status", (req, res) => {
+    const { handleInitStatus } = require("./routes/init");
+    handleInitStatus(req, res);
+  });
+
   // Authentication routes
   app.post("/api/auth/signup", (req, res) => {
     const { handleSignup } = require("./routes/auth");
@@ -183,6 +194,39 @@ export function createServer() {
         const { handleAdminLogs } = require("./routes/admin");
         handleAdminLogs(req, res);
       });
+    });
+  });
+
+  // Bonus routes (protected)
+  app.post("/api/bonuses/daily/claim", (req, res) => {
+    const { authMiddleware } = require("./routes/auth");
+    authMiddleware(req, res, () => {
+      const { handleClaimDailyBonus } = require("./routes/bonuses");
+      handleClaimDailyBonus(req, res);
+    });
+  });
+
+  app.post("/api/bonuses/promo-code/redeem", (req, res) => {
+    const { authMiddleware } = require("./routes/auth");
+    authMiddleware(req, res, () => {
+      const { handleRedeemPromoCode } = require("./routes/bonuses");
+      handleRedeemPromoCode(req, res);
+    });
+  });
+
+  app.get("/api/bonuses/referral/link", (req, res) => {
+    const { authMiddleware } = require("./routes/auth");
+    authMiddleware(req, res, () => {
+      const { handleGetReferralLink } = require("./routes/bonuses");
+      handleGetReferralLink(req, res);
+    });
+  });
+
+  app.get("/api/bonuses/referral/history", (req, res) => {
+    const { authMiddleware } = require("./routes/auth");
+    authMiddleware(req, res, () => {
+      const { handleGetReferralHistory } = require("./routes/bonuses");
+      handleGetReferralHistory(req, res);
     });
   });
 
