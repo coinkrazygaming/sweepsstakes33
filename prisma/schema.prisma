@@ -1,0 +1,470 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// User model
+model User {
+  id                   String   @id @default(cuid())
+  email                String   @unique
+  passwordHash         String
+  firstName            String?
+  lastName             String?
+  emailVerified        Boolean  @default(false)
+  verificationToken    String?
+  twoFactorEnabled     Boolean  @default(false)
+  twoFactorSecret      String?
+  restrictedState      Boolean  @default(false)
+  restrictedReason     String?
+  role                 UserRole @default(USER)
+  kycStatus            KYCStatus @default(PENDING)
+  kycData              String? // JSON string for KYC data
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  
+  wallets              Wallet[]
+  ledgerEntries        LedgerEntry[]
+  payments             Payment[]
+  gameSessions         GameSession[]
+  gameResults          GameResult[]
+  bonusEvents          BonusEvent[]
+  redemptions          Redemption[]
+  adminLogs            AdminLog[]
+  referrals            Referral[] @relation("referrer")
+  referredBy           Referral[] @relation("referred")
+  mailInEntries        MailInEntry[]
+  promoCodeUsage       PromoCodeUsage[]
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  MODERATOR
+}
+
+enum KYCStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+// Wallet model - separate wallets for Gold Coins and Sweeps Coins
+model Wallet {
+  id          String @id @default(cuid())
+  userId      String
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  currencyType CurrencyType
+  balance      BigInt @default(0) // Stored in cents/smallest unit
+  frozenBalance BigInt @default(0) // For pending redemptions
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@unique([userId, currencyType])
+  @@index([userId])
+}
+
+enum CurrencyType {
+  GOLD_COINS // Non-redeemable entertainment currency
+  SWEEPS_COINS // Redeemable contest entries
+}
+
+// Immutable ledger entries for audit trail
+model LedgerEntry {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  currencyType    CurrencyType
+  amount          BigInt // Can be positive or negative
+  balanceBefore   BigInt
+  balanceAfter    BigInt
+  
+  transactionType TransactionType
+  description     String
+  relatedId       String? // Reference to payment, bonus, redemption, etc.
+  relatedType     String? // Type of related entity
+  
+  metadata        String? // JSON string for additional data
+  createdBy       String? // Admin user ID if manual
+  createdAt       DateTime @default(now())
+  
+  @@index([userId])
+  @@index([transactionType])
+  @@index([createdAt])
+}
+
+enum TransactionType {
+  PURCHASE // Buy coins
+  GAME_SPIN // Game spin deduction
+  GAME_WIN // Game win
+  BONUS // Bonus awarded
+  REFERRAL // Referral bonus
+  PROMOTIONAL // Promo code
+  MANUAL_CREDIT // Admin credit
+  MANUAL_DEBIT // Admin debit
+  REDEMPTION // Sweeps coin redemption
+  REFUND // Payment refund
+}
+
+// Payment model - Square integration
+model Payment {
+  id                    String @id @default(cuid())
+  userId                String
+  user                  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  amount                BigInt // In cents
+  goldCoinsAwarded      BigInt
+  promotionalSweepsCoins BigInt @default(0)
+  
+  squarePaymentId       String @unique
+  squareOrderId         String?
+  idempotencyKey        String @unique
+  
+  status                PaymentStatus @default(PENDING)
+  paymentMethod         String? // Card last 4 digits or payment method type
+  
+  // Webhook tracking
+  webhookProcessed      Boolean @default(false)
+  webhookProcessedAt    DateTime?
+  
+  metadata              String? // JSON string for additional data
+  failureReason         String?
+  
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  
+  @@index([userId])
+  @@index([squarePaymentId])
+  @@index([status])
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+// Game sessions
+model GameSession {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  gameType        GameType
+  betAmount       BigInt
+  winningSeed     String? // For provably fair
+  
+  status          GameSessionStatus @default(ACTIVE)
+  
+  createdAt       DateTime @default(now())
+  completedAt     DateTime?
+  
+  gameResults     GameResult[]
+  
+  @@index([userId])
+  @@index([gameType])
+}
+
+enum GameType {
+  CLASSIC_SLOTS
+  LUCKY_SPINS
+  DIAMOND_RUSH
+}
+
+enum GameSessionStatus {
+  ACTIVE
+  COMPLETED
+  VOIDED
+}
+
+// Individual game results
+model GameResult {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  gameSessionId   String
+  gameSession     GameSession @relation(fields: [gameSessionId], references: [id], onDelete: Cascade)
+  
+  gameType        GameType
+  rngSeed         String // For reproducibility
+  rngOutput       String // Serialized RNG result
+  
+  multiplier      Float @default(0) // Win multiplier
+  payout          BigInt  // Amount won/lost
+  resultType      GameResultType
+
+  rtpAdjustment   Float @default(1) // Current RTP multiplier used
+  
+  createdAt       DateTime @default(now())
+  
+  @@index([userId])
+  @@index([gameType])
+}
+
+enum GameResultType {
+  LOSS
+  SMALL_WIN
+  BIG_WIN
+  JACKPOT
+  BONUS_TRIGGERED
+}
+
+// Bonus events
+model BonusEvent {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  bonusType       BonusType
+  goldCoinsAwarded BigInt @default(0)
+  sweepsCoinsAwarded BigInt @default(0)
+  
+  description     String
+  expiresAt       DateTime?
+  claimedAt       DateTime?
+  
+  createdAt       DateTime @default(now())
+  
+  @@index([userId])
+  @@index([bonusType])
+}
+
+enum BonusType {
+  DAILY_LOGIN
+  WELCOME_BONUS
+  REFERRAL
+  PROMO_CODE
+  SEASONAL
+  SPECIAL_PROMOTION
+}
+
+// Redemption system - Sweeps coins to prizes
+model Redemption {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  sweepsCoinsRequested BigInt
+  status          RedemptionStatus @default(PENDING)
+  
+  prizeType       String? // e.g., "cash", "gift_card", "prize"
+  prizeDetails    String? // JSON string for prize details
+  
+  approvedBy      String? // Admin user ID
+  approvedAt      DateTime?
+  rejectedReason  String?
+  
+  processedAt     DateTime?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@index([userId])
+  @@index([status])
+}
+
+enum RedemptionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+// Admin logs for audit trail
+model AdminLog {
+  id              String @id @default(cuid())
+  adminId         String
+  admin           User   @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  
+  action          AdminAction
+  description     String
+  targetUser      String? // User ID being affected
+  metadata        String? // JSON string for additional data
+  
+  ipAddress       String?
+  userAgent       String?
+  
+  createdAt       DateTime @default(now())
+  
+  @@index([adminId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+enum AdminAction {
+  USER_CREATED
+  USER_DELETED
+  USER_RESTRICTED
+  MANUAL_CREDIT
+  MANUAL_DEBIT
+  RTP_CHANGED
+  BONUS_CONFIGURED
+  REDEMPTION_APPROVED
+  REDEMPTION_REJECTED
+  PROMO_CODE_CREATED
+  PAYMENT_ISSUE_RESOLVED
+  FRAUD_FLAG
+}
+
+// Mail-in entry system - for free alternative entry method
+model MailInEntry {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  name            String
+  address         String
+  city            String
+  state           String
+  zipCode         String
+  email           String
+  phone           String?
+  
+  verification    MailInVerification @default(PENDING)
+  
+  createdAt       DateTime @default(now())
+  
+  @@index([userId])
+  @@index([verification])
+}
+
+enum MailInVerification {
+  PENDING
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+// Promo code system
+model PromoCode {
+  id              String @id @default(cuid())
+  code            String @unique
+  
+  description     String
+  discountType    DiscountType
+  discountValue   Float // Either percentage or fixed amount
+  
+  goldCoinsBonus  BigInt @default(0)
+  sweepsCoinsBonus BigInt @default(0)
+  
+  maxUses         Int?
+  currentUses     Int @default(0)
+  usagePerUser    Int @default(1)
+  
+  expiresAt       DateTime?
+  active          Boolean @default(true)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  usage           PromoCodeUsage[]
+  
+  @@index([code])
+  @@index([active])
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
+// Promo code usage tracking
+model PromoCodeUsage {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  promoCodeId     String
+  promoCode       PromoCode @relation(fields: [promoCodeId], references: [id], onDelete: Cascade)
+  
+  usedAt          DateTime @default(now())
+  
+  @@unique([userId, promoCodeId])
+  @@index([userId])
+  @@index([promoCodeId])
+}
+
+// Referral system
+model Referral {
+  id              String @id @default(cuid())
+  referrerId      String
+  referrer        User   @relation("referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  
+  referredId      String
+  referred        User   @relation("referred", fields: [referredId], references: [id], onDelete: Cascade)
+  
+  goldCoinsReward BigInt @default(0)
+  sweepsCoinsReward BigInt @default(0)
+  
+  status          ReferralStatus @default(PENDING)
+  claimedAt       DateTime?
+  
+  createdAt       DateTime @default(now())
+  
+  @@unique([referrerId, referredId])
+  @@index([referrerId])
+  @@index([referredId])
+}
+
+enum ReferralStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+}
+
+// RTP Configuration - Store adjustments per game
+model RTPConfiguration {
+  id              String @id @default(cuid())
+  gameType        GameType @unique
+  
+  baseRTP         Float @default(0.96) // 96% base RTP
+  currentRTP      Float @default(0.96) // Current adjusted RTP
+  minRTP          Float @default(0.85) // Minimum allowed RTP (85%)
+  maxRTP          Float @default(0.98) // Maximum allowed RTP (98%)
+  
+  lastAdjustedAt  DateTime?
+  adjustedBy      String? // Admin user ID
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// Settings for platform configuration
+model PlatformSettings {
+  id              String @id @default(cuid())
+  
+  // Payment settings
+  goldCoinPrice   BigInt // In cents - cost per gold coin
+  promotionalSweesCoinPercentage Float @default(0.1) // 10% bonus sweeps coins
+  
+  // Bonus settings
+  dailyBonusGoldCoins BigInt @default(100)
+  dailyBonusSweepsCoins BigInt @default(50)
+  welcomeBonusGoldCoins BigInt @default(1000)
+  welcomeBonusSweepsCoins BigInt @default(500)
+  
+  // Redemption settings
+  minimumRedemptionAmount BigInt @default(5000) // Minimum sweeps coins to redeem
+  redemptionPendingDays Int @default(7)
+  
+  // Security settings
+  maxFailedLoginAttempts Int @default(5)
+  lockoutDurationMinutes Int @default(15)
+  sessionTimeoutMinutes Int @default(30)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
